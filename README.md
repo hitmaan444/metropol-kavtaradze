@@ -1,10 +1,23 @@
-# Metropol Kavtaradze — scroll ride
+# Developer Companies
 
-A self-contained landing page: `index.html` holds all code, styles, fonts and the logo; `media/` holds the scene pictures (`s*.webp`) and flight videos (`c*.mp4`). Files ending in `m` are the lighter phone versions.
+Scroll-driven 3D landing pages for real estate developers. Each company has its own folder; the root `index.html` is a hub that links to all of them.
 
-## Host on GitHub Pages
-1. Create a repository and upload the contents of this folder (index.html, media/, .nojekyll).
-2. Settings → Pages → Source: "Deploy from a branch", branch `main`, folder `/ (root)`.
-3. Open the address GitHub shows (https://<user>.github.io/<repo>/).
+```
+developer-companies/
+├── index.html          ← hub page listing every company
+├── .nojekyll
+└── metropol/           ← Metropol — Kavtaradze (Tbilisi)
+    ├── index.html
+    └── media/          ← scene pictures (s*.webp) and flight videos (c*.mp4)
+```
 
-It works on any static host (Netlify, Vercel, Cloudflare Pages). Open it through a web address, not by double-clicking the file.
+## Live
+
+- Hub: https://hitmaan444.github.io/developer-companies/
+- Metropol: https://hitmaan444.github.io/developer-companies/metropol/
+
+## Adding a new company
+
+1. Copy the `metropol/` folder and rename it, e.g. `newcompany/`.
+2. Replace the pictures and videos in `media/` (same file names) and the text in its `index.html`.
+3. Add a card for it in the root `index.html`.
