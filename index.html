@@ -98,7 +98,7 @@ nav.main{position:absolute;top:calc(36 * var(--u));left:calc(64 * var(--u));righ
 .tl .tt{position:absolute;top:calc(17 * var(--u));transform:translateX(-50%);font-size:calc(10 * var(--u));letter-spacing:.1em;opacity:.8;white-space:nowrap;line-height:1.2}
 #scrub{position:absolute;left:0;top:calc(9 * var(--u));width:calc(10 * var(--u));height:calc(10 * var(--u));border-radius:50%;background:var(--lav);transform:translate(-50%,-50%);box-shadow:0 0 calc(10 * var(--u)) rgba(250,173,28,.9)}
 #now{position:absolute;left:0;bottom:calc(22 * var(--u));transform:translateX(-50%);font-size:calc(11 * var(--u));letter-spacing:.14em;font-weight:600;white-space:nowrap}
-.tag{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);opacity:0;transition:opacity .45s;pointer-events:none}
+.tag{position:absolute;left:0;top:0;display:flex;flex-direction:column;align-items:center;transform:translate(-50%,-100%);will-change:transform;opacity:0;transition:opacity .45s;pointer-events:none}
 .tag span{display:block;background:rgba(16,36,42,.78);border:1px solid rgba(255,255,255,.35);padding:calc(6 * var(--u)) calc(11 * var(--u));font-size:calc(11 * var(--u));letter-spacing:.2em;font-weight:600;white-space:nowrap;transform:translateY(calc(8 * var(--u))) scale(.92);transition:transform .5s cubic-bezier(.2,.9,.25,1.25)}
 .tag i{display:block;width:1px;height:0;background:rgba(255,255,255,.8);transition:height .45s cubic-bezier(.2,.8,.2,1) .1s}
 .tag b{display:block;width:calc(7 * var(--u));height:calc(7 * var(--u));margin-bottom:calc(-3.5 * var(--u));border-radius:50%;background:#fff;box-shadow:0 0 calc(8 * var(--u)) rgba(255,255,255,.9);transform:scale(0);transition:transform .35s .3s}
@@ -285,6 +285,12 @@ const SMALL_SCREEN=Math.min(screen.width,screen.height)<820;
 const SFX=SMALL_SCREEN?'m':'';
 const STILLS=[0,1,2,3,4,5,0].map(i=>'media/s'+i+SFX+'.webp');
 const CLIPS=[0,1,2,3,4].map(i=>'media/c'+i+SFX+'.mp4');
+// Portrait phones: the flights are picture frames drawn on a canvas instead of seeking a video,
+// which is what made scrolling stutter on iPhone. Frames are the centre 3:4 of each clip,
+// i.e. exactly what a portrait screen shows of the 16:9 video.
+const SEQ=SMALL_SCREEN&&innerWidth<innerHeight*.8&&!!window.HTMLCanvasElement;
+const SEQ_W=480,SEQ_H=640;
+const seqURL=(c,f)=>'media/f/c'+c+'/'+(f<10?'00':f<100?'0':'')+f+'.webp';
 const IMG_AR=2752/1536, T_END=10;
 const KEYS=[
   [[0,1,1,0,0],[1.2,1,1.0,0,0],[1.8,1,1.38,0,-.19],[2.05,0,1.5,0,-.25]],
@@ -371,7 +377,9 @@ function frameAt(t){
 }
 function canvasOp(t){return t<1.2?0:t<9?1:t<9.3?1-(t-9)/.3:0;}
 const NF_FPS=24;
-const vids=CLIPS.map((src,i)=>{const v=document.createElement('video');v.muted=true;v.defaultMuted=true;v.playsInline=true;
+const seq=SEQ?(()=>{const cv=document.createElement('canvas');cv.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;display:block';
+  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),fr:CLIPS.map(()=>[]),c:-1,f:-1,need:true,cw:0,ch:0};})():null;
+const vids=SEQ?[]:CLIPS.map((src,i)=>{const v=document.createElement('video');v.muted=true;v.defaultMuted=true;v.playsInline=true;
   v.setAttribute('playsinline','');v.setAttribute('muted','');v.preload='auto';
   v.addEventListener('loadedmetadata',()=>{if(v.duration)NF[i]=Math.max(2,Math.round(v.duration*NF_FPS));});
   v._fi=-1;v._want=null;
@@ -380,7 +388,49 @@ const vids=CLIPS.map((src,i)=>{const v=document.createElement('video');v.muted=t
 let shown=-1,primed=false,needPaint=false;
 function primeOne(v){try{const p=v.play();if(p&&p.then)p.then(()=>v.pause(),()=>{});}catch(e){}}
 function prime(){if(primed)return;primed=true;for(const v of vids)if(v.src)primeOne(v);}
+function seqNear(c,f){
+  const a=seq.fr[c],n=NF[c];
+  if(a[f]&&a[f].ok)return f;
+  for(let d=1;d<n;d++){
+    if(f-d>=0&&a[f-d]&&a[f-d].ok)return f-d;
+    if(f+d<n&&a[f+d]&&a[f+d].ok)return f+d;
+  }
+  return -1;
+}
+function drawSeq(fr){
+  if(!fr)return false;
+  const c=fr.c,fi=seqNear(c,Math.max(0,Math.min(NF[c]-1,fr.f)));
+  if(fi<0)return false;
+  const k=Math.min(devicePixelRatio||1,900/H,2);
+  const cw=Math.round(W*k),ch=Math.round(H*k);
+  if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;seq.need=true;}
+  if(!seq.need&&c===seq.c&&fi===seq.f)return true;
+  const sc=Math.max(cw/SEQ_W,ch/SEQ_H),dw=SEQ_W*sc,dh=SEQ_H*sc;
+  seq.cx.drawImage(seq.fr[c][fi],(cw-dw)/2,(ch-dh)/2,dw,dh);
+  seq.c=c;seq.f=fi;seq.need=false;
+  return true;
+}
+function startSeq(){
+  const order=[];
+  for(let c=0;c<5;c++){
+    const seen=new Set();
+    for(const step of [16,8,4,2,1])for(let f=0;f<NF[c];f+=step)if(!seen.has(f)){seen.add(f);order.push([c,f]);}
+    if(!seen.has(NF[c]-1))order.push([c,NF[c]-1]);
+  }
+  let i=0;
+  const next=()=>{
+    if(i>=order.length)return;
+    const [c,f]=order[i++];
+    const im=new Image();im.decoding='async';
+    const done=()=>{im.ok=true;if(c===seq.c||seq.c<0)seq.need=true;next();};
+    im.onload=()=>{(im.decode?im.decode():Promise.resolve()).then(done,done);};
+    im.onerror=()=>next();
+    im.src=seqURL(c,f);seq.fr[c][f]=im;
+  };
+  for(let k=0;k<6;k++)next();
+}
 function drawFlight(fr){
+  if(SEQ)return drawSeq(fr);
   if(!fr)return false;
   const v=vids[fr.c];
   if(!v||v.readyState<2||!v.duration)return false;
@@ -399,6 +449,7 @@ function loadClip(i){
   }).catch(()=>{});
 }
 function startClips(){
+  if(SEQ){startSeq();return;}
   Promise.all([loadClip(0),loadClip(1)]).then(()=>Promise.all([loadClip(2),loadClip(3)])).then(()=>loadClip(4));
 }
 addEventListener('touchstart',prime,{once:true,passive:true});
@@ -472,22 +523,21 @@ function render(t,now){
   resi.style.opacity=t>=5.6&&t<8.1?1:0;
   tl.style.opacity=t>=5.6&&t<9.25?1:0;
   const f=clamp((t-5.6)/3.65);
-  scrub.style.left=(f*100)+'%';
   if(tlW<0){const r=tl.getBoundingClientRect();tlL=r.left;tlW=r.width;}
+  scrub.style.transform='translate3d('+(f*tlW).toFixed(1)+'px,0,0) translate(-50%,-50%)';
   const mins=960+Math.round(f*270);
   const sfx=t<7?'ᲝᲥᲠᲝᲡ ᲡᲐᲐᲗᲘ':t<8.2?'ᲛᲖᲘᲡ ᲩᲐᲡᲕᲚᲐ':'ᲡᲐᲦᲐᲛᲝ';
   const nt=pad(Math.floor(mins/60))+':'+pad(mins%60)+' · '+sfx;
   if(nt!==txtNow){nowEl.textContent=nt;txtNow=nt;}
   if(nowW[sfx]==null)nowW[sfx]=nowEl.offsetWidth/2;
   const nw=nowW[sfx],nx=tlL+f*tlW;
-  nowEl.style.left=(clamp(nx,nw+8,Math.max(nw+8,W-nw-8))-tlL)+'px';
+  nowEl.style.transform='translate3d('+(clamp(nx,nw+8,Math.max(nw+8,W-nw-8))-tlL).toFixed(1)+'px,0,0) translateX(-50%)';
   for(const g of tags){
     const show=t>=g.a&&t<g.b&&st[g.k].op>.4;
     if(show||g.on){
       const p=mapPt(g.k,g.u,g.v,flightOn&&g.k>=1&&g.k<=5);
       const hw=g.w/2;
-      g.el.style.left=clamp(p[0],hw+8,Math.max(hw+8,W-hw-8))+'px';
-      g.el.style.top=p[1]+'px';
+      g.el.style.transform='translate3d('+clamp(p[0],hw+8,Math.max(hw+8,W-hw-8)).toFixed(1)+'px,'+p[1].toFixed(1)+'px,0) translate(-50%,-100%)';
     }
     if(show!==g.on){g.el.classList.toggle('show',show);g.on=show;}
   }
