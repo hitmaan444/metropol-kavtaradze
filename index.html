@@ -26,7 +26,7 @@ html,body{background:#10242A;color:#FAF8F0}
 body{font-family:var(--sans);-webkit-font-smoothing:antialiased}
 .rm *{transition:none!important}
 #stage{position:fixed;left:0;top:0;width:100%;height:100vh;overflow:hidden;background:#143038}
-.layer{position:absolute;left:0;top:0;width:100%;height:100%;visibility:hidden}
+.layer{position:absolute;left:0;top:0;width:100%;height:100%}
 .layer img{position:absolute;left:50%;top:50%;width:var(--iw);height:var(--ih);transform:translate(-50%,-50%);display:block;max-width:none;opacity:0;will-change:transform,opacity}
 #flight{position:absolute;inset:0;width:100%;height:100%;opacity:0;pointer-events:none;overflow:hidden}
 #flight video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;visibility:hidden;pointer-events:none}
@@ -286,14 +286,14 @@ nav.main{position:absolute;top:calc(36 * var(--u));left:calc(64 * var(--u));righ
 'use strict';
 const SMALL_SCREEN=Math.min(screen.width,screen.height)<820;
 const SFX=SMALL_SCREEN?'m':'';
-const STILLS=[0,1,2,3,4,5,0].map(i=>'media/s'+i+'.webp');
+const STILLS=[0,1,2,3,4,5,0].map(i=>'media/s'+i+(SMALL_SCREEN?'p.jpg':'.webp'));
 const CLIPS=[0,1,2,3,4].map(i=>'media/c'+i+SFX+'.mp4');
 // Portrait phones: the flights are picture frames drawn on a canvas instead of seeking a video,
 // which is what made scrolling stutter on iPhone. Frames are the centre 3:4 of each clip,
 // i.e. exactly what a portrait screen shows of the 16:9 video.
-const SEQ=SMALL_SCREEN&&innerWidth<innerHeight*.8&&!!window.HTMLCanvasElement;
-const SEQ_W=540,SEQ_H=720;
-const seqURL=(c,f)=>'media/f/c'+c+'/'+(f<10?'00':f<100?'0':'')+f+'.webp';
+const SEQ=((SMALL_SCREEN&&innerWidth<innerHeight*.8)||/[?&]seq=1/.test(location.search))&&!!window.HTMLCanvasElement;
+const SEQ_W=810,SEQ_H=1080,SEQ_N=61;
+const seqURL=(c,f)=>'media/f/c'+c+'/'+(f<10?'00':f<100?'0':'')+f+'.jpg';
 const IMG_AR=2752/1536, T_END=10;
 const KEYS=[
   [[0,1,1,0,0],[1.2,1,1.0,0,0],[1.8,1,1.38,0,-.19],[2.05,0,1.5,0,-.25]],
@@ -305,6 +305,7 @@ const KEYS=[
   [[9.0,0,1.1,0,0],[9.3,1,1.05,0,0],[10,1,1.0,0,0]]];
 const SPANS=[[1.2,2.3],[2.45,3.7],[4.3,5.75],[6.45,7.5],[8.0,8.7]];
 const NF=[121,121,121,121,121];
+if(SEQ)NF.fill(SEQ_N);
 const MQ='(max-width:820px), (orientation:portrait) and (max-width:1024px)';
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
 if(RM)document.documentElement.classList.add('rm');
@@ -315,7 +316,7 @@ const imgURL=f=>f;
 const S=(e,p,v)=>{const k='_s'+p;if(e[k]!==v){e[k]=v;e.style[p]=v;}};
 const stage=$('#stage'), ui=$('#ui');
 const layers=[...document.querySelectorAll('.layer')];
-const imgs=layers.map((l,k)=>{const im=l.querySelector('img');im.decoding='async';im.src=imgURL(STILLS[k]);return im;});
+const imgs=layers.map((l,k)=>{const im=l.querySelector('img');im.decoding='async';im.src=imgURL(STILLS[k]);if(im.decode)im.decode().catch(()=>{});return im;});
 const canvas=$('#flight');
 const trace=$('#trace'), hero=$('.hero'), heroIn=$('#heroIn'), dots=$('.dots'), explore=$('.explore');
 const counter=$('#counter'), cWord=$('#cWord'), cNum=$('#cNum');
@@ -323,6 +324,7 @@ const info=$('#info'), infoT=$('#infoT'), dashes=$('#dashes'), dashEls=[...dashe
 const stat=$('#stat'), resi=$('#resi'), tl=$('#tl'), scrub=$('#scrub'), nowEl=$('#now');
 const finale=$('#finale');
 const tags=[...document.querySelectorAll('.tag')].map(el=>({el,k:+el.dataset.k,u:+el.dataset.u,v:+el.dataset.v,a:+el.dataset.in,b:+el.dataset.out,w:0,on:false}));
+if(SEQ)setTimeout(()=>startSeq(),0);
 let tlL=0,tlW=-1,W=0,H=0,iw=0,ih=0,small=false,dirty=true,needDraw=true,maxScroll=0;
 const nowW={};
 function measureTags(){for(const g of tags)g.w=g.el.offsetWidth;}
@@ -358,8 +360,7 @@ function renderLayers(t){
     px=clamp(px,-mx,mx);py=clamp(py,-my,my);
     const s=st[k];s.op=op;s.sc=sc;s.px=px;s.py=py;
     const vis=op>.001;
-    if(vis!==s.vis){layers[k].style.visibility=vis?'visible':'hidden';s.vis=vis;}
-    if(!vis)continue;
+    if(!vis){S(imgs[k],'opacity',0);continue;}
     S(imgs[k],'opacity',op);
     S(imgs[k],'transform','translate(-50%,-50%) translate3d('+(px*W).toFixed(1)+'px,'+(py*H).toFixed(1)+'px,0) scale('+sc.toFixed(4)+')');
   }
@@ -381,7 +382,7 @@ function frameAt(t){
 function canvasOp(t){return t<1.2?0:t<9?1:t<9.3?1-(t-9)/.3:0;}
 const NF_FPS=24;
 const seq=SEQ?(()=>{const cv=document.createElement('canvas');cv.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;display:block';
-  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),blob:CLIPS.map(()=>[]),bm:new Map(),pend:new Set(),wc:0,wf:0,c:-1,f:-1,need:true,cw:0,ch:0};})():null;
+  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),im:CLIPS.map(()=>[]),wc:0,wf:0,dir:1,c:-1,f:-1,need:true,cw:0,ch:0};})():null;
 const vids=SEQ?[]:CLIPS.map((src,i)=>{const v=document.createElement('video');v.muted=true;v.defaultMuted=true;v.playsInline=true;
   v.setAttribute('playsinline','');v.setAttribute('muted','');v.preload='auto';
   v.addEventListener('loadedmetadata',()=>{if(v.duration)NF[i]=Math.max(2,Math.round(v.duration*NF_FPS));});
@@ -391,56 +392,34 @@ const vids=SEQ?[]:CLIPS.map((src,i)=>{const v=document.createElement('video');v.
 let shown=-1,primed=false,needPaint=false;
 function primeOne(v){try{const p=v.play();if(p&&p.then)p.then(()=>v.pause(),()=>{});}catch(e){}}
 function prime(){if(primed)return;primed=true;for(const v of vids)if(v.src)primeOne(v);}
-const SEQ_R=14,SEQ_AHEAD=12;
-const HAS_IB=typeof createImageBitmap==='function';
-function seqInWin(c,f){
-  const wc=seq.wc,wf=seq.wf;
-  if(c===wc)return Math.abs(f-wf)<=SEQ_R+4;
-  if(c===wc+1&&wf>=NF[wc]-SEQ_AHEAD-4)return f<SEQ_AHEAD+4;
-  return false;
-}
-function seqWanted(){
-  const wc=seq.wc,wf=seq.wf,n=NF[wc],out=[[wc,wf]];
-  for(let d=1;d<=SEQ_R;d++){if(wf+d<n)out.push([wc,wf+d]);if(wf-d>=0)out.push([wc,wf-d]);}
-  if(wc<4&&wf>=n-SEQ_AHEAD)for(let f=0;f<SEQ_AHEAD;f++)out.push([wc+1,f]);
-  return out;
-}
-function seqDecode(b){
-  if(HAS_IB)return createImageBitmap(b);
-  return new Promise((ok,no)=>{const im=new Image();im.onload=()=>{(im.decode?im.decode():Promise.resolve()).then(()=>ok(im),()=>ok(im));};im.onerror=no;im.src=URL.createObjectURL(b);});
-}
-function seqPump(){
-  for(const [k,b] of seq.bm){const c=Math.floor(k/1000),f=k%1000;if(!seqInWin(c,f)){if(b.close)b.close();seq.bm.delete(k);}}
-  if(seq.pend.size>=2)return;
-  for(const [c,f] of seqWanted()){
-    if(seq.pend.size>=2)break;
-    const k=c*1000+f,bl=seq.blob[c][f];
-    if(!bl||seq.bm.has(k)||seq.pend.has(k))continue;
-    seq.pend.add(k);
-    seqDecode(bl).then(img=>{
-      seq.pend.delete(k);
-      if(seqInWin(c,f)){seq.bm.set(k,img);if(c===seq.c||seq.c<0)seq.need=true;}
-      else if(img.close)img.close();
-      seqPump();
-    },()=>{seq.pend.delete(k);seqPump();});
+const seqOK=im=>im&&im.complete&&im.naturalWidth>0;
+function seqWarm(){
+  const c=seq.wc,f=seq.wf,a=seq.im[c],n=NF[c];
+  for(let d=-3;d<=10;d++){
+    let cc=c,ff=f+d*seq.dir;
+    if(ff>=n&&cc<4){cc++;ff-=n;}
+    if(ff<0||ff>=NF[cc])continue;
+    const im=seq.im[cc][ff];
+    if(seqOK(im)&&!im._w){im._w=1;if(im.decode)im.decode().catch(()=>{});}
   }
 }
 function seqNear(c,f){
-  for(let d=0;d<=SEQ_R+4;d++){
-    let b=seq.bm.get(c*1000+f-d);if(b&&f-d>=0)return [f-d,b];
-    b=seq.bm.get(c*1000+f+d);if(b&&f+d<NF[c])return [f+d,b];
+  const a=seq.im[c],n=NF[c];
+  for(let d=0;d<n;d++){
+    if(f-d>=0&&seqOK(a[f-d]))return [f-d,a[f-d]];
+    if(f+d<n&&seqOK(a[f+d]))return [f+d,a[f+d]];
   }
   return null;
 }
 function drawSeq(fr){
   const wc=fr?fr.c:0,wf=fr?Math.max(0,Math.min(NF[fr.c]-1,fr.f)):0;
-  if(wc!==seq.wc||wf!==seq.wf){seq.wc=wc;seq.wf=wf;seqPump();}
+  if(wc!==seq.wc||wf!==seq.wf){seq.dir=(wc>seq.wc||(wc===seq.wc&&wf>seq.wf))?1:-1;seq.wc=wc;seq.wf=wf;seqWarm();}
   if(!fr)return false;
-  const k=Math.max(1,Math.min(devicePixelRatio||1,SEQ_H/H*1.05));
+  const k=Math.max(1,Math.min(devicePixelRatio||1,SEQ_H/H));
   const cw=Math.round(W*k),ch=Math.round(H*k);
-  if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;seq.cx.imageSmoothingQuality='high';seq.need=true;}
+  if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;seq.cx.imageSmoothingEnabled=true;seq.cx.imageSmoothingQuality='high';seq.need=true;}
   const hit=seqNear(wc,wf);
-  if(!hit)return seq.c===wc;
+  if(!hit)return false;
   const [fi,img]=hit;
   if(!seq.need&&wc===seq.c&&fi===seq.f)return true;
   const sc=Math.max(cw/SEQ_W,ch/SEQ_H),dw=SEQ_W*sc,dh=SEQ_H*sc;
@@ -450,18 +429,23 @@ function drawSeq(fr){
 }
 function startSeq(){
   const order=[];
-  for(let c=0;c<5;c++){
+  for(let f=0;f<NF[0];f++)order.push([0,f]);
+  for(let c=1;c<5;c++){
     const seen=new Set();
-    for(const step of [8,4,2,1])for(let f=0;f<NF[c];f+=step)if(!seen.has(f)){seen.add(f);order.push([c,f]);}
+    for(const step of [4,2,1])for(let f=0;f<NF[c];f+=step)if(!seen.has(f)){seen.add(f);order.push([c,f]);}
     if(!seen.has(NF[c]-1))order.push([c,NF[c]-1]);
   }
   let i=0;
   const next=()=>{
     if(i>=order.length)return;
     const [c,f]=order[i++];
-    fetch(seqURL(c,f)).then(r=>{if(!r.ok)throw 0;return r.blob();}).then(b=>{seq.blob[c][f]=b;if(seqInWin(c,f))seqPump();},()=>{}).then(next);
+    const im=new Image();im.decoding='async';
+    if(c>0&&'fetchPriority' in im)im.fetchPriority='low';
+    im.onload=()=>{if(c===seq.wc)seq.need=true;next();};
+    im.onerror=()=>next();
+    im.src=seqURL(c,f);seq.im[c][f]=im;
   };
-  for(let k=0;k<4;k++)next();
+  for(let k=0;k<6;k++)next();
 }
 function drawFlight(fr){
   if(SEQ)return drawSeq(fr);
@@ -483,7 +467,7 @@ function loadClip(i){
   }).catch(()=>{});
 }
 function startClips(){
-  if(SEQ){setTimeout(startSeq,1400);return;}
+  if(SEQ)return;
   Promise.all([loadClip(0),loadClip(1)]).then(()=>Promise.all([loadClip(2),loadClip(3)])).then(()=>loadClip(4));
 }
 addEventListener('touchstart',prime,{once:true,passive:true});
@@ -594,7 +578,7 @@ readTarget();cur=target;
 function loop(now){
   readTarget();
   if(RM)cur=target;
-  else{cur+=(target-cur)*.085;if(Math.abs(target-cur)<.0005)cur=target;}
+  else{cur+=(target-cur)*(small?.2:.085);if(Math.abs(target-cur)<.0005)cur=target;}
   render(cur,now);
   requestAnimationFrame(loop);
 }
