@@ -176,6 +176,7 @@ nav.main{position:absolute;top:calc(36 * var(--u));left:calc(64 * var(--u));righ
   #trace{width:calc(3 * var(--m));margin-left:calc(-1.5 * var(--m))}
   .hero,.dots,.explore,#trace{will-change:transform,opacity}
   .fx{filter:none}
+  .warm .info,.warm .dashes,.warm .resi,.warm .tl,.warm .stat,.warm .tag,.warm .fx{opacity:.01!important;transition:none!important}
   #finale.fin-on .fx{filter:none}
 }
 </style>
@@ -291,7 +292,7 @@ const CLIPS=[0,1,2,3,4].map(i=>'media/c'+i+SFX+'.mp4');
 // Portrait phones: the flights are picture frames drawn on a canvas instead of seeking a video,
 // which is what made scrolling stutter on iPhone. Frames are the centre 3:4 of each clip,
 // i.e. exactly what a portrait screen shows of the 16:9 video.
-const SEQ=((SMALL_SCREEN&&innerWidth<innerHeight*.8)||/[?&]seq=1/.test(location.search))&&!!window.HTMLCanvasElement;
+const SEQ=((SMALL_SCREEN&&innerWidth<innerHeight*.8)||/[?&]seq=1/.test(location.search))&&!!window.HTMLCanvasElement&&typeof createImageBitmap==='function';
 const SEQ_W=810,SEQ_H=1080,SEQ_N=61;
 const seqURL=(c,f)=>'media/f/c'+c+'/'+(f<10?'00':f<100?'0':'')+f+'.jpg';
 const IMG_AR=2752/1536, T_END=10;
@@ -359,6 +360,7 @@ function renderLayers(t){
     const mx=Math.max(0,(iw*sc-W)/2/W),my=Math.max(0,(ih*sc-H)/2/H);
     px=clamp(px,-mx,mx);py=clamp(py,-my,my);
     const s=st[k];s.op=op;s.sc=sc;s.px=px;s.py=py;
+    if(SEQ&&seq&&seq.ready)continue;
     const vis=op>.001;
     if(!vis){S(imgs[k],'opacity',0);continue;}
     S(imgs[k],'opacity',op);
@@ -382,7 +384,7 @@ function frameAt(t){
 function canvasOp(t){return t<1.2?0:t<9?1:t<9.3?1-(t-9)/.3:0;}
 const NF_FPS=24;
 const seq=SEQ?(()=>{const cv=document.createElement('canvas');cv.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;display:block';
-  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),im:CLIPS.map(()=>[]),wc:0,wf:0,dir:1,c:-1,f:-1,need:true,cw:0,ch:0};})():null;
+  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),blob:CLIPS.map(()=>[]),bm:new Map(),pend:0,still:[],ready:false,wc:0,wf:0,dir:1,lastK:-2,need:true,cw:0,ch:0};})():null;
 const vids=SEQ?[]:CLIPS.map((src,i)=>{const v=document.createElement('video');v.muted=true;v.defaultMuted=true;v.playsInline=true;
   v.setAttribute('playsinline','');v.setAttribute('muted','');v.preload='auto';
   v.addEventListener('loadedmetadata',()=>{if(v.duration)NF[i]=Math.max(2,Math.round(v.duration*NF_FPS));});
@@ -392,42 +394,91 @@ const vids=SEQ?[]:CLIPS.map((src,i)=>{const v=document.createElement('video');v.
 let shown=-1,primed=false,needPaint=false;
 function primeOne(v){try{const p=v.play();if(p&&p.then)p.then(()=>v.pause(),()=>{});}catch(e){}}
 function prime(){if(primed)return;primed=true;for(const v of vids)if(v.src)primeOne(v);}
-const seqOK=im=>im&&im.complete&&im.naturalWidth>0;
-function seqWarm(){
-  const c=seq.wc,f=seq.wf,a=seq.im[c],n=NF[c];
-  for(let d=-3;d<=10;d++){
-    let cc=c,ff=f+d*seq.dir;
-    if(ff>=n&&cc<4){cc++;ff-=n;}
-    if(ff<0||ff>=NF[cc])continue;
-    const im=seq.im[cc][ff];
-    if(seqOK(im)&&!im._w){im._w=1;if(im.decode)im.decode().catch(()=>{});}
-  }
+// Phone player: the scenes and the flights are all drawn on one canvas from pictures that were
+// unpacked ahead of time (ImageBitmaps), so nothing is ever unpacked or re-laid-out mid-scroll.
+const SEQ_R=16,SEQ_NEXT=10;
+function seqInWin(c,f){
+  const wc=seq.wc,wf=seq.wf;
+  if(c===wc)return Math.abs(f-wf)<=SEQ_R;
+  if(c===wc+1)return f<SEQ_NEXT;
+  if(c===wc-1)return f>=NF[c]-4;
+  return false;
 }
-function seqNear(c,f){
-  const a=seq.im[c],n=NF[c];
-  for(let d=0;d<n;d++){
-    if(f-d>=0&&seqOK(a[f-d]))return [f-d,a[f-d]];
-    if(f+d<n&&seqOK(a[f+d]))return [f+d,a[f+d]];
+function seqPrune(){for(const [k,b] of seq.bm){if(!seqInWin(Math.floor(k/1000),k%1000)){if(b.close)b.close();seq.bm.delete(k);}}}
+function seqNextWanted(){
+  const wc=seq.wc,wf=seq.wf,n=NF[wc],dir=seq.dir;
+  const tryK=(c,f)=>{if(c<0||c>4||f<0||f>=NF[c])return null;const k=c*1000+f;return (!seq.bm.has(k)&&seq.blob[c][f])?[c,f]:null;};
+  let r=tryK(wc,wf);if(r)return r;
+  for(let d=1;d<=SEQ_R;d++){
+    r=tryK(wc,wf+d*dir);if(r)return r;
+    if(d<=6){r=tryK(wc,wf-d*dir);if(r)return r;}
+  }
+  for(let f=0;f<SEQ_NEXT;f++){r=tryK(wc+1,f);if(r)return r;}
+  return null;
+}
+function seqConvert(){
+  if(seq.pend>0||typeof createImageBitmap!=='function')return;
+  const w=seqNextWanted();if(!w)return;
+  const [c,f]=w,k=c*1000+f;
+  seq.pend++;
+  createImageBitmap(seq.blob[c][f]).then(b=>{
+    seq.pend--;
+    if(seqInWin(c,f)){seq.bm.set(k,b);if(c===seq.wc)seq.need=true;}else if(b.close)b.close();
+  },()=>{seq.pend--;seq.blob[c][f]=null;});
+}
+function seqHit(c,f){
+  const n=NF[c];
+  for(let d=0;d<=SEQ_R;d++){
+    let b=seq.bm.get(c*1000+f-d);if(b&&f-d>=0)return [c*1000+f-d,b];
+    b=seq.bm.get(c*1000+f+d);if(b&&f+d<n)return [c*1000+f+d,b];
   }
   return null;
 }
-function drawSeq(fr){
+function drawScene(fr,t,force){
   const wc=fr?fr.c:0,wf=fr?Math.max(0,Math.min(NF[fr.c]-1,fr.f)):0;
-  if(wc!==seq.wc||wf!==seq.wf){seq.dir=(wc>seq.wc||(wc===seq.wc&&wf>seq.wf))?1:-1;seq.wc=wc;seq.wf=wf;seqWarm();}
-  if(!fr)return false;
-  const k=Math.max(1,Math.min(devicePixelRatio||1,SEQ_H/H));
-  const cw=Math.round(W*k),ch=Math.round(H*k);
-  if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;seq.cx.imageSmoothingEnabled=true;seq.cx.imageSmoothingQuality='high';seq.need=true;}
-  const hit=seqNear(wc,wf);
-  if(!hit)return false;
-  const [fi,img]=hit;
-  if(!seq.need&&wc===seq.c&&fi===seq.f)return true;
-  const sc=Math.max(cw/SEQ_W,ch/SEQ_H),dw=SEQ_W*sc,dh=SEQ_H*sc;
-  seq.cx.drawImage(img,(cw-dw)/2,(ch-dh)/2,dw,dh);
-  seq.c=wc;seq.f=fi;seq.need=false;
-  return true;
+  if(wc!==seq.wc||wf!==seq.wf){seq.dir=(wc>seq.wc||(wc===seq.wc&&wf>seq.wf))?1:-1;seq.wc=wc;seq.wf=wf;seqPrune();}
+  seqConvert();
+  const K=Math.min(devicePixelRatio||1,2);
+  const cw=Math.round(W*K),ch=Math.round(H*K);
+  if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;force=true;}
+  const hit=fr?seqHit(wc,wf):null;
+  const cop=hit?canvasOp(t):0;
+  const key=hit&&cop>0?hit[0]:-1;
+  if(!force&&!seq.need&&key===seq.lastK)return !!hit;
+  const cx=seq.cx;
+  cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;
+  cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';
+  if(cop<1){
+    cx.fillStyle='#143038';cx.fillRect(0,0,cw,ch);
+    for(let k=0;k<7;k++){
+      const s=st[k],bm=seq.still[k];
+      if(s.op<=.001||!bm)continue;
+      cx.globalAlpha=Math.min(1,s.op);
+      cx.setTransform(K*s.sc,0,0,K*s.sc,K*(W/2+s.px*W),K*(H/2+s.py*H));
+      cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
+    }
+    cx.setTransform(1,0,0,1,0,0);
+  }
+  if(key>=0){
+    const b=hit[1],sc=Math.max(cw/SEQ_W,ch/SEQ_H),dw=SEQ_W*sc,dh=SEQ_H*sc;
+    cx.globalAlpha=cop;
+    cx.drawImage(b,(cw-dw)/2,(ch-dh)/2,dw,dh);
+    cx.globalAlpha=1;
+  }
+  seq.lastK=key;seq.need=false;
+  return !!hit;
 }
 function startSeq(){
+  // unpack the scene pictures once, one after another, while the intro plays
+  const uniq=[0,1,2,3,4,5];
+  const go=(i)=>{
+    if(i>=uniq.length){seq.still[6]=seq.still[0];seq.ready=true;for(const l of layers)l.style.display='none';dirty=true;return;}
+    const im=imgs[uniq[i]];
+    const make=()=>(typeof createImageBitmap==='function'?createImageBitmap(im):Promise.reject()).then(b=>{seq.still[uniq[i]]=b;setTimeout(()=>go(i+1),30);},()=>{});
+    (im.decode?im.decode():Promise.resolve()).then(make,()=>{im.addEventListener('load',make,{once:true});});
+  };
+  go(0);
+  // download every flight frame (compressed); only the ones near the scroll position get unpacked
   const order=[];
   for(let f=0;f<NF[0];f++)order.push([0,f]);
   for(let c=1;c<5;c++){
@@ -439,16 +490,12 @@ function startSeq(){
   const next=()=>{
     if(i>=order.length)return;
     const [c,f]=order[i++];
-    const im=new Image();im.decoding='async';
-    if(c>0&&'fetchPriority' in im)im.fetchPriority='low';
-    im.onload=()=>{if(c===seq.wc)seq.need=true;next();};
-    im.onerror=()=>next();
-    im.src=seqURL(c,f);seq.im[c][f]=im;
+    fetch(seqURL(c,f)).then(r=>{if(!r.ok)throw 0;return r.blob();}).then(b=>{seq.blob[c][f]=b;},()=>{}).then(next);
   };
   for(let k=0;k<6;k++)next();
 }
 function drawFlight(fr){
-  if(SEQ)return drawSeq(fr);
+  if(SEQ)return false;
   if(!fr)return false;
   const v=vids[fr.c];
   if(!v||v.readyState<2||!v.duration)return false;
@@ -504,9 +551,14 @@ function render(t,now){
   const introLive=introAt&&ik<1;
   if(moved||dirty)renderLayers(t);
   const fr=frameAt(t);
-  const has=drawFlight(fr);
-  const cop=has?canvasOp(t):0;
-  S(canvas,'opacity',cop);flightOn=cop>=1;
+  if(SEQ&&seq.ready){
+    const has=drawScene(fr,t,moved||dirty);
+    S(canvas,'opacity',1);flightOn=has&&canvasOp(t)>=1;
+  }else{
+    const has=drawFlight(fr);
+    const cop=has?canvasOp(t):0;
+    S(canvas,'opacity',cop);flightOn=cop>=1;
+  }
   if(!(moved||dirty||introLive)){prevT=t;return;}
   const hk=clamp((t-1.2)/.45);
   S(hero,'opacity',1-hk);
@@ -595,6 +647,7 @@ function intro(){
     });
   }
   startClips();
+  if(small)setTimeout(()=>{ui.classList.add('warm');requestAnimationFrame(()=>requestAnimationFrame(()=>ui.classList.remove('warm')));},1600);
 }
 (imgs[0].decode?imgs[0].decode():Promise.reject()).then(intro,()=>{});
 setTimeout(intro,2500);setTimeout(intro,4000);
