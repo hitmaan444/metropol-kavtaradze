@@ -313,10 +313,19 @@ if(SEQ){
   KEYS[3]=[[5.55,0,1.15,0,.06],[5.8,1,1.06,0,.02],[6.45,1,1.1,0,0],[6.65,0,1.14,0,0]];
   KEYS[4]=[[7.4,0,1.2,0,.05],[7.65,1,1.08,0,0],[8.0,1,1.14,0,0],[8.5,0,1.45,0,.22]];
 }
-// Phones: climbing the tower. Between the three levels (lobby -> floor 15 -> floor 25) the camera
-// rides up the outside of the tower in the opening picture, in step with the floor counter.
-// [fade in from, fully in, start fade out, gone, tower height at start, at end] (0 = top of picture)
-const CLIMB=[[4.3,4.5,5.55,5.8,.73,.5],[6.45,6.65,7.4,7.65,.5,.27]],CLIMB_U=.68,CLIMB_S=2.0;
+// Phones: a lift ride up the outside of the tower. Between the three levels (lobby -> floor 15 ->
+// floor 25) the view rises one real floor of the tower picture at a time: it waits at a floor, then
+// the slab and the gap to the next floor slide past and it stops again, with the floor counter in step.
+// [fade in from, fully in, start fade out, gone, height at start, at end (0 = top of picture), floors, first floor]
+// The picture shows about 19 floors (0.03 of its height each); the 24 steps share that climb,
+// so the second ride carries on from where the first one stopped.
+const CLIMB=[[4.3,4.5,5.55,5.8,.735,.423,14,1],[6.45,6.65,7.4,7.65,.423,.200,10,15]],CLIMB_U=.70,CLIMB_S=2.6;
+function stair(p,n){const x=clamp(p)*n,i=Math.floor(x);if(i>=n)return 1;const r=x-i;return (i+(r<.45?0:ease((r-.45)/.55)))/n;}
+function liftFloor(t){
+  if(t<4.35)return null;
+  for(const [a,b,c,d,v0,v1,n,f0] of CLIMB){if(t<a)return f0;if(t<=d)return Math.max(1,Math.round(f0+n*stair((t-a)/(d-a),n)));}
+  return 25;
+}
 const NF=[121,121,121,121,121];
 const MQ='(max-width:820px), (orientation:portrait) and (max-width:1024px)';
 const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -428,10 +437,10 @@ function drawStage(t,force){
     cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
   }
   const tw=seq.still[0];
-  if(tw)for(const [a,b,c,d,v0,v1] of CLIMB){
+  if(tw)for(const [a,b,c,d,v0,v1,n] of CLIMB){
     if(t<=a||t>=d)continue;
     const al=t<b?(t-a)/(b-a):t>c?1-(t-c)/(d-c):1;
-    const v=v0+(v1-v0)*ease(clamp((t-a)/(d-a))),sc=CLIMB_S;
+    const v=v0+(v1-v0)*stair((t-a)/(d-a),n),sc=CLIMB_S;
     cx.globalAlpha=clamp(al);
     cx.setTransform(K*sc,0,0,K*sc,K*(W/2-(CLIMB_U-.5)*iw*sc),K*(H/2-(v-.5)*ih*sc));
     cx.drawImage(tw,-iw/2,-ih/2,iw,ih);
@@ -492,6 +501,7 @@ Roller.prototype.set=function(txt,dir,cls){
 const rSm=new Roller($('#cSm')), rNum=new Roller(cNum), rRail=new Roller($('#railLab'));
 const STEPS=[[4.35,1],[4.6,2],[4.85,3],[5.0,5],[5.12,8],[5.24,11],[5.36,13],[5.46,16],[5.56,17],[5.66,18],[5.76,15]];
 function levelAt(t){
+  if(SEQ)return liftFloor(t);
   if(t<4.35)return null;
   if(t<6.45){let l=1;for(const s of STEPS)if(t>=s[0])l=s[1];return l;}
   return Math.min(25,15+Math.floor((t-6.45)/1.05*10));
