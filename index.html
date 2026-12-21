@@ -368,6 +368,7 @@ function renderLayers(t){
   }
 }
 function mapPt(k,u,v,flat){
+  if(flat&&SEQ&&seq&&seq.ready)return [W/2-AL_X*H+(u-.5)*iw*AL_S,H/2-AL_Y*H+(v-.5)*ih*AL_S];
   const s=st[k],sc=flat?1:s.sc,px=flat?0:s.px,py=flat?0:s.py;
   const x0=(W-iw)/2+u*iw,y0=(H-ih)/2+v*ih;
   return [W/2+(x0-W/2)*sc+px*W,H/2+(y0-H/2)*sc+py*H];
@@ -434,6 +435,14 @@ function seqHit(c,f){
   }
   return null;
 }
+// How the sharp scene pictures line up with the flight clips (measured by image registration):
+// a scene picture at 0.985x, nudged up-left, matches the first/last frame of the clips.
+// Everything is drawn 9% larger so the lined-up picture still fills a portrait screen.
+const SEQ_Z=1.09,AL_S=.985*SEQ_Z,AL_X=.015*SEQ_Z,AL_Y=.033*SEQ_Z,EDGE=.1;
+function spanAt(t){
+  for(let c=0;c<5;c++){const a=SPANS[c][0],b=SPANS[c][1];if(t>=a&&t<=b)return {c,p:(t-a)/(b-a)};if(t<a)return {c:c-1,held:true};}
+  return {c:4,held:true};
+}
 function drawScene(fr,t,force){
   const wc=fr?fr.c:0,wf=fr?Math.max(0,Math.min(NF[fr.c]-1,fr.f)):0;
   if(wc!==seq.wc||wf!==seq.wf){seq.dir=(wc>seq.wc||(wc===seq.wc&&wf>seq.wf))?1:-1;seq.wc=wc;seq.wf=wf;seqPrune();}
@@ -441,32 +450,54 @@ function drawScene(fr,t,force){
   const K=Math.min(devicePixelRatio||1,2);
   const cw=Math.round(W*K),ch=Math.round(H*K);
   if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;force=true;}
-  const hit=fr?seqHit(wc,wf):null;
-  const cop=hit?canvasOp(t):0;
-  const key=hit&&cop>0?hit[0]:-1;
-  if(!force&&!seq.need&&key===seq.lastK)return !!hit;
+  const cop=canvasOp(t);
+  const sp=t>=1.2?spanAt(t):null;
+  const hit=fr&&sp&&!sp.held?seqHit(wc,wf):null;
+  const key=hit?hit[0]:-1;
+  if(!force&&!seq.need&&key===seq.lastK&&(!sp||!sp.held||seq.lastHeld===sp.c))return !!hit||!!(sp&&sp.held);
   const cx=seq.cx;
   cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;
   cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';
+  const aligned=(k,alpha)=>{
+    const bm=seq.still[k];if(!bm||alpha<=.001)return;
+    cx.globalAlpha=Math.min(1,alpha);
+    cx.setTransform(K*AL_S,0,0,K*AL_S,K*(W/2-AL_X*H),K*(H/2-AL_Y*H));
+    cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
+  };
   if(cop<1){
     cx.fillStyle='#143038';cx.fillRect(0,0,cw,ch);
     for(let k=0;k<7;k++){
       const s=st[k],bm=seq.still[k];
       if(s.op<=.001||!bm)continue;
+      let sc=s.sc,x=W/2+s.px*W,y=H/2+s.py*H;
+      if(k===0&&t>.6){ // ease the opening view onto the first frame of the flight, so it starts without a jump
+        const e=ease(clamp((t-.6)/.6));
+        sc+=(AL_S-sc)*e;x+=(W/2-AL_X*H-x)*e;y+=(H/2-AL_Y*H-y)*e;
+      }
       cx.globalAlpha=Math.min(1,s.op);
-      cx.setTransform(K*s.sc,0,0,K*s.sc,K*(W/2+s.px*W),K*(H/2+s.py*H));
+      cx.setTransform(K*sc,0,0,K*sc,K*x,K*y);
       cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
     }
-    cx.setTransform(1,0,0,1,0,0);
   }
-  if(key>=0){
-    const b=hit[1],sc=Math.max(cw/SEQ_W,ch/SEQ_H),dw=SEQ_W*sc,dh=SEQ_H*sc;
-    cx.globalAlpha=cop;
-    cx.drawImage(b,(cw-dw)/2,(ch-dh)/2,dw,dh);
-    cx.globalAlpha=1;
+  if(cop>0&&sp){
+    if(sp.held){
+      // between flights: the sharp scene picture, lined up with the clip's last frame
+      aligned(Math.min(5,sp.c+1),cop);
+    }else{
+      if(hit){
+        const bm=hit[1],sc=Math.max(cw/SEQ_W,ch/SEQ_H)*SEQ_Z,dw=SEQ_W*sc,dh=SEQ_H*sc;
+        cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=cop;
+        cx.drawImage(bm,(cw-dw)/2,(ch-dh)/2,dw,dh);
+      }
+      // at the ends of each flight, blend into the sharp scene picture
+      const pa=hit?Math.max(0,1-sp.p/EDGE):1-sp.p,pb=hit?Math.max(0,(sp.p-(1-EDGE))/EDGE):sp.p;
+      aligned(sp.c,cop*pa);
+      aligned(Math.min(5,sp.c+1),cop*pb);
+    }
   }
-  seq.lastK=key;seq.need=false;
-  return !!hit;
+  cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;
+  seq.lastK=key;seq.lastHeld=sp&&sp.held?sp.c:-9;seq.need=false;
+  return !!hit||!!(sp&&sp.held);
 }
 function startSeq(){
   // unpack the scene pictures once, one after another, while the intro plays
@@ -553,7 +584,7 @@ function render(t,now){
   const fr=frameAt(t);
   if(SEQ&&seq.ready){
     const has=drawScene(fr,t,moved||dirty);
-    S(canvas,'opacity',1);flightOn=has&&canvasOp(t)>=1;
+    S(canvas,'opacity',1);flightOn=has&&canvasOp(t)>=1&&t>=1.2;
   }else{
     const has=drawFlight(fr);
     const cop=has?canvasOp(t):0;
@@ -625,9 +656,32 @@ function readTarget(){
   const max=maxScroll;
   target=max>0?clamp(scrollY/max*T_END,0,T_END):0;
 }
-addEventListener('scroll',readTarget,{passive:true});
+addEventListener('scroll',()=>{readTarget();if(!snapping)lastScrollAt=performance.now();},{passive:true});
+let lastScrollAt=0,touching=false,snapping=null;
+addEventListener('touchstart',()=>{touching=true;snapping=null;},{passive:true});
+addEventListener('touchend',()=>{touching=false;lastScrollAt=performance.now();},{passive:true});
+addEventListener('touchcancel',()=>{touching=false;},{passive:true});
+addEventListener('wheel',()=>{snapping=null;lastScrollAt=performance.now();},{passive:true});
+addEventListener('keydown',()=>{snapping=null;},{passive:true});
+function snapCheck(now){
+  if(snapping){
+    const k=clamp((now-snapping.t0)/snapping.d),y=snapping.y0+(snapping.y1-snapping.y0)*ease(k);
+    scrollTo(0,y);if(k>=1){snapping=null;lastScrollAt=now;}
+    return;
+  }
+  if(touching||now-lastScrollAt<220||Math.abs(target-cur)>.003||!maxScroll)return;
+  for(const [a,b] of SPANS){
+    if(target>a&&target<b){
+      const p=(target-a)/(b-a);if(p<.02||p>.98)return;
+      const tt=p<.5?a:b,y1=tt/T_END*maxScroll;
+      snapping={t0:now,d:Math.min(650,250+Math.abs(p<.5?p:1-p)*900),y0:scrollY,y1};
+      return;
+    }
+  }
+}
 readTarget();cur=target;
 function loop(now){
+  if(SEQ)snapCheck(now);
   readTarget();
   if(RM)cur=target;
   else{cur+=(target-cur)*(small?.2:.085);if(Math.abs(target-cur)<.0005)cur=target;}
