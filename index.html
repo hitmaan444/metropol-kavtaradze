@@ -293,7 +293,6 @@ const CLIPS=[0,1,2,3,4].map(i=>'media/c'+i+SFX+'.mp4');
 // which is what made scrolling stutter on iPhone. Frames are the centre 3:4 of each clip,
 // i.e. exactly what a portrait screen shows of the 16:9 video.
 const SEQ=((SMALL_SCREEN&&innerWidth<innerHeight*.8)||/[?&]seq=1/.test(location.search))&&!!window.HTMLCanvasElement&&typeof createImageBitmap==='function';
-const playURL=(c,rev)=>'media/p'+c+(rev?'r':'')+'.mp4';
 const IMG_AR=2752/1536, T_END=10;
 const KEYS=[
   [[0,1,1,0,0],[1.2,1,1.0,0,0],[1.8,1,1.38,0,-.19],[2.05,0,1.5,0,-.25]],
@@ -366,7 +365,6 @@ function renderLayers(t){
   }
 }
 function mapPt(k,u,v,flat){
-  if(flat&&SEQ&&seq&&seq.ready)return [W/2-AL_X*H+(u-.5)*iw*AL_S,H/2-AL_Y*H+(v-.5)*ih*AL_S];
   const s=st[k],sc=flat?1:s.sc,px=flat?0:s.px,py=flat?0:s.py;
   const x0=(W-iw)/2+u*iw,y0=(H-ih)/2+v*ih;
   return [W/2+(x0-W/2)*sc+px*W,H/2+(y0-H/2)*sc+py*H];
@@ -383,7 +381,7 @@ function frameAt(t){
 function canvasOp(t){return t<1.2?0:t<9?1:t<9.3?1-(t-9)/.3:0;}
 const NF_FPS=24;
 const seq=SEQ?(()=>{const cv=document.createElement('canvas');cv.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;display:block';
-  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),still:[],ready:false,need:true,cw:0,ch:0,lastSc:-9,ds:0,sd:0,play:null,vf:[],vr:[]};})():null;
+  canvas.appendChild(cv);return {cv,cx:cv.getContext('2d',{alpha:false}),still:[],ready:false,need:true,cw:0,ch:0};})():null;
 const vids=SEQ?[]:CLIPS.map((src,i)=>{const v=document.createElement('video');v.muted=true;v.defaultMuted=true;v.playsInline=true;
   v.setAttribute('playsinline','');v.setAttribute('muted','');v.preload='auto';
   v.addEventListener('loadedmetadata',()=>{if(v.duration)NF[i]=Math.max(2,Math.round(v.duration*NF_FPS));});
@@ -395,125 +393,39 @@ function primeOne(v){try{const p=v.play();if(p&&p.then)p.then(()=>v.pause(),()=>
 function prime(){if(primed)return;primed=true;for(const v of vids)if(v.src)primeOne(v);}
 // Phone player: the scenes and the flights are all drawn on one canvas from pictures that were
 // unpacked ahead of time (ImageBitmaps), so nothing is ever unpacked or re-laid-out mid-scroll.
-// ---- Phone player ----
-// Phones do not scrub video with the finger. Each scene is a sharp picture; when you scroll from one
-// scene to the next, the flight between them plays as a real video (forward when scrolling down,
-// a reversed copy when scrolling up), which iPhones play perfectly smoothly.
-// Scene pictures line up with the clips' first/last frames (measured): 0.985x, nudged up-left;
-// everything is shown 9% larger so the lined-up picture fills a portrait screen.
-const SEQ_Z=1.09,AL_S=.985*SEQ_Z,AL_X=.015*SEQ_Z,AL_Y=.033*SEQ_Z,PLAY_RATE=1.6,FAST_RATE=3.2;
-function sceneWanted(t){
-  if(t<SPANS[0][0])return 0;
-  for(let c=0;c<5;c++){
-    const a=SPANS[c][0],b=SPANS[c][1];
-    if(t<a)return c;               // held between flights c-1 and c: scene c
-    if(t<=b){                      // inside flight c: go where the scroll is heading
-      if(seq.sd===c||seq.sd===c+1)return dirSign>0?c+1:c;
-      return dirSign>0?c+1:c;
-    }
-  }
-  return 5;
-}
-function vidFor(c,rev){return (rev?seq.vr:seq.vf)[c];}
-function startLeg(from,to,at){
-  const rev=to<from,c=rev?to:from,v=vidFor(c,rev);
-  if(!v||v.readyState<2||!v.duration){seq.ds=to;seq.need=true;return;}   // not loaded yet: go straight to the picture
-  for(const x of seq.vf.concat(seq.vr))if(x&&x!==v&&!x.paused)x.pause();
-  seq.play={from,to,c,rev,v,shown:false};dirty=true;
-  try{v.currentTime=at||0;}catch(e){}
-  v.playbackRate=Math.abs(seq.sd-to)>0?FAST_RATE:PLAY_RATE;
-  const p=v.play();
-  const reveal=()=>{if(seq.play&&seq.play.v===v&&!seq.play.shown){seq.play.shown=true;v.style.transition='none';v.style.opacity='1';}};
-  if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(reveal);else v.addEventListener('playing',()=>setTimeout(reveal,40),{once:true});
-  if(p&&p.catch)p.catch(()=>{if(seq.play&&seq.play.v===v){seq.play=null;seq.ds=to;seq.need=true;}});
-}
-function endLeg(){
-  const pl=seq.play;if(!pl)return;
-  seq.play=null;dirty=true;seq.ds=pl.to;seq.need=true;
-  const v=pl.v;v.pause();
-  requestAnimationFrame(()=>{v.style.transition='opacity .22s';v.style.opacity='0';});
-}
-function playerStep(t){
-  if(!seq.ready)return;
-  seq.sd=sceneWanted(t);
-  const pl=seq.play;
-  if(pl){
-    if(t>=9){endLeg();return;}
-    const goingFwd=pl.to>pl.from;
-    if((goingFwd&&seq.sd<=pl.from)||(!goingFwd&&seq.sd>=pl.from)){
-      // the scroll turned around mid-flight: continue from the same picture with the other copy
-      const at=pl.v.duration?Math.max(0,pl.v.duration-pl.v.currentTime):0,v=pl.v;
-      seq.play=null;v.pause();v.style.opacity='0';
-      startLeg(pl.to,pl.from,at);return;
-    }
-    pl.v.playbackRate=(seq.sd!==pl.to)?FAST_RATE:PLAY_RATE;
-    if(pl.v.ended||(pl.v.duration&&pl.v.currentTime>=pl.v.duration-.03))endLeg();
-    return;
-  }
-  if(seq.sd!==seq.ds){
-    const next=seq.ds+(seq.sd>seq.ds?1:-1);
-    startLeg(seq.ds,next,0);
-  }
-}
-function drawStage(t,force){
+// ---- Phone version ----
+// On portrait phones every move between scenes works like the ending: the sharp scene pictures
+// zoom and cross-fade (the same keyframes as the desktop picture layers), drawn on one canvas from
+// pictures unpacked once at load. No video is decoded while scrolling.
+function drawStage(force){
   const K=Math.min(devicePixelRatio||1,2);
   const cw=Math.round(W*K),ch=Math.round(H*K);
   if(cw!==seq.cw||ch!==seq.ch){seq.cv.width=cw;seq.cv.height=ch;seq.cw=cw;seq.ch=ch;force=true;}
-  const cop=canvasOp(t);
-  const showSc=t>=1.2?Math.max(seq.ds,0):-1;
-  if(!force&&!seq.need&&(t>=1.2&&cop>=1)&&showSc===seq.lastSc)return;
+  if(!force&&!seq.need)return;
   const cx=seq.cx;
   cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;
   cx.imageSmoothingEnabled=true;cx.imageSmoothingQuality='high';
-  if(cop<1){
-    cx.fillStyle='#143038';cx.fillRect(0,0,cw,ch);
-    for(let k=0;k<7;k++){
-      const s=st[k],bm=seq.still[k];
-      if(s.op<=.001||!bm)continue;
-      let sc=s.sc,x=W/2+s.px*W,y=H/2+s.py*H;
-      if(k===0&&t>.6){ // ease the opening view onto the first frame of the flight
-        const e=ease(clamp((t-.6)/.6));
-        sc+=(AL_S-sc)*e;x+=(W/2-AL_X*H-x)*e;y+=(H/2-AL_Y*H-y)*e;
-      }
-      cx.globalAlpha=Math.min(1,s.op);
-      cx.setTransform(K*sc,0,0,K*sc,K*x,K*y);
-      cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
-    }
-  }
-  if(cop>0&&showSc>=0){
-    const bm=seq.still[Math.min(5,showSc)];
-    if(bm){
-      cx.globalAlpha=Math.min(1,cop);
-      cx.setTransform(K*AL_S,0,0,K*AL_S,K*(W/2-AL_X*H),K*(H/2-AL_Y*H));
-      cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
-    }
+  cx.fillStyle='#143038';cx.fillRect(0,0,cw,ch);
+  for(let k=0;k<7;k++){
+    const s=st[k],bm=seq.still[k];
+    if(s.op<=.001||!bm)continue;
+    cx.globalAlpha=Math.min(1,s.op);
+    cx.setTransform(K*s.sc,0,0,K*s.sc,K*(W/2+s.px*W),K*(H/2+s.py*H));
+    cx.drawImage(bm,-iw/2,-ih/2,iw,ih);
   }
   cx.setTransform(1,0,0,1,0,0);cx.globalAlpha=1;
-  seq.lastSc=showSc;seq.need=false;
+  seq.need=false;
 }
 function startSeq(){
   // unpack the scene pictures once, one after another, while the intro plays
   const uniq=[0,1,2,3,4,5];
   const go=(i)=>{
-    if(i>=uniq.length){seq.still[6]=seq.still[0];seq.ready=true;for(const l of layers)l.style.display='none';dirty=true;return;}
+    if(i>=uniq.length){seq.still[6]=seq.still[0];seq.ready=true;seq.need=true;for(const l of layers)l.style.display='none';dirty=true;return;}
     const im=imgs[uniq[i]];
     const make=()=>createImageBitmap(im).then(b=>{seq.still[uniq[i]]=b;setTimeout(()=>go(i+1),30);},()=>{});
     (im.decode?im.decode():Promise.resolve()).then(make,()=>{im.addEventListener('load',make,{once:true});});
   };
   go(0);
-  // the flight videos, forward and reversed, downloaded in the order they're needed
-  const mk=(c,rev)=>{const v=document.createElement('video');v.muted=true;v.defaultMuted=true;v.playsInline=true;
-    v.setAttribute('playsinline','');v.setAttribute('muted','');v.preload='auto';v.disableRemotePlayback=true;
-    v.style.cssText='position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover;transform:scale('+SEQ_Z+');opacity:0;pointer-events:none';
-    canvas.appendChild(v);(rev?seq.vr:seq.vf)[c]=v;return v;};
-  const order=[[0,0],[1,0],[0,1],[2,0],[1,1],[3,0],[2,1],[4,0],[3,1],[4,1]];
-  let i=0;
-  const next=()=>{
-    if(i>=order.length)return;
-    const [c,rev]=order[i++],v=mk(c,rev);
-    fetch(playURL(c,rev)).then(r=>{if(!r.ok)throw 0;return r.blob();}).then(b=>{v.src=URL.createObjectURL(b);v.load();},()=>{}).then(next);
-  };
-  next();next();
 }
 function drawFlight(fr){
   if(SEQ)return false;
@@ -573,9 +485,8 @@ function render(t,now){
   if(moved||dirty)renderLayers(t);
   const fr=frameAt(t);
   if(SEQ&&seq.ready){
-    playerStep(t);
-    drawStage(t,moved||dirty);
-    S(canvas,'opacity',1);flightOn=t>=1.2&&canvasOp(t)>=1;
+    drawStage(moved||dirty);
+    S(canvas,'opacity',1);flightOn=false;
   }else{
     const has=drawFlight(fr);
     const cop=has?canvasOp(t):0;
@@ -625,7 +536,7 @@ function render(t,now){
   const nw=nowW[sfx],nx=tlL+f*tlW;
   S(nowEl,'transform','translate3d('+(clamp(nx,nw+8,Math.max(nw+8,W-nw-8))-tlL).toFixed(1)+'px,0,0) translateX(-50%)');
   for(const g of tags){
-    const show=t>=g.a&&t<g.b&&st[g.k].op>.4&&!(SEQ&&seq.play);
+    const show=t>=g.a&&t<g.b&&st[g.k].op>.4;
     if(show||g.on){
       const p=mapPt(g.k,g.u,g.v,flightOn&&g.k>=1&&g.k<=5);
       const hw=g.w/2;
